@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.19.1
+
+### Fixed
+
+- Vision calls and `embed()` no longer fail in Android release builds with R8 on. The package now
+  ships the keep rules that ML Kit and MediaPipe need, so apps can drop their own. (#23)
+
 ## 0.19.0
 
 ### Breaking
