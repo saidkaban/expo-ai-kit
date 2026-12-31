@@ -177,6 +177,19 @@ jobs:
             face) ! grep -q "litertlm" deps.txt && grep -q "face-detection" deps.txt && ! grep -q "image-labeling" deps.txt && ! grep -q "subject-segmentation" deps.txt && ! grep -q "mlkit-text-recognition" deps.txt ;;
             *) grep -q "litertlm" deps.txt ;;
           esac
+      # A debug compile never runs R8, so a missing consumer rule only shows up
+      # in a release build. seeds.txt lists what the keep rules matched.
+      - name: Assert R8 keeps the constructors ML Kit calls by reflection
+        if: matrix.features == 'all' || matrix.features == 'sdk58'
+        working-directory: example/android
+        run: |
+          ./gradlew :app:minifyReleaseWithR8 -Pandroid.enableMinifyInReleaseBuilds=true --no-daemon --stacktrace
+          seeds=app/build/outputs/mapping/release/seeds.txt
+          test -s "$seeds"
+          for registrar in CommonComponentRegistrar VisionCommonRegistrar FaceRegistrar \
+            BundledLabelRegistrar TextRegistrar SubjectSegmentationRegistrar VkpRegistrar; do
+            grep -qF ".$registrar: $registrar()" "$seeds" || { echo "R8 removed the $registrar constructor"; exit 1; }
+          done
 
   # Tier 3 — iOS native. THE tier that catches Swift errors like PR #8's.
   # Free on public repos as long as it's the standard `macos-*` runner (not
