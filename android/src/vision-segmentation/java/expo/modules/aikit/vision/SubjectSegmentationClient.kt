@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.net.Uri
 import com.google.android.gms.common.api.OptionalModuleApi
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.segmentation.subject.Subject
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmenter
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
@@ -40,9 +41,11 @@ class SubjectSegmentationClient(support: VisionSupport) : VisionFeatureClient(su
   private fun segmenterClient(): SubjectSegmenter =
     synchronized(segmenterLock) {
       segmenter ?: SubjectSegmentation.getClient(
+        // Per-subject masks only; the whole foreground is merged from them below.
+        // Do not add enableForegroundConfidenceMask(): requested together with
+        // multiple subjects, its mask comes back as noise (Play services module
+        // 264934001, Galaxy A16, Jan 2027) while the subject masks stay correct.
         SubjectSegmenterOptions.Builder()
-          .enableForegroundConfidenceMask()
-          // Per-subject masks let the caller keep only the subject under a point.
           .enableMultipleSubjects(
             SubjectSegmenterOptions.SubjectResultOptions.Builder().enableConfidenceMask().build()
           )
@@ -117,12 +120,12 @@ class SubjectSegmentationClient(support: VisionSupport) : VisionFeatureClient(su
       val maskWidth = input.width
       val maskHeight = input.height
       val subjects = result.subjects
-      val mask: FloatArray
+      val mask = FloatArray(maskWidth * maskHeight)
       if (subjectX >= 0 && subjectY >= 0) {
         // Keep only the subject whose mask is most confident under the point.
         val px = (subjectX * maskWidth).toInt().coerceIn(0, maskWidth - 1)
         val py = (subjectY * maskHeight).toInt().coerceIn(0, maskHeight - 1)
-        var best: com.google.mlkit.vision.segmentation.subject.Subject? = null
+        var best: Subject? = null
         var bestConfidence = FOREGROUND_THRESHOLD
         for (subject in subjects) {
           val buffer = subject.confidenceMask ?: continue
@@ -136,24 +139,10 @@ class SubjectSegmentationClient(support: VisionSupport) : VisionFeatureClient(su
           }
         }
         val chosen = best ?: fail("NO_SUBJECT_FOUND", "No subject under the selected point")
-        mask = FloatArray(maskWidth * maskHeight)
-        val buffer = chosen.confidenceMask!!
-        buffer.rewind()
-        for (y in 0 until chosen.height) {
-          val targetY = chosen.startY + y
-          if (targetY < 0 || targetY >= maskHeight) continue
-          for (x in 0 until chosen.width) {
-            val targetX = chosen.startX + x
-            if (targetX < 0 || targetX >= maskWidth) continue
-            mask[targetY * maskWidth + targetX] = buffer.get(y * chosen.width + x)
-          }
-        }
+        mergeSubject(chosen, mask, maskWidth, maskHeight)
       } else {
-        val rawMask = result.foregroundConfidenceMask
-          ?: fail("NO_SUBJECT_FOUND", "No foreground subject detected in the image")
-        mask = FloatArray(maskWidth * maskHeight)
-        rawMask.rewind()
-        rawMask.get(mask)
+        if (subjects.isEmpty()) fail("NO_SUBJECT_FOUND", "No foreground subject detected in the image")
+        for (subject in subjects) mergeSubject(subject, mask, maskWidth, maskHeight)
       }
 
       val width = source.width
@@ -267,6 +256,21 @@ class SubjectSegmentationClient(support: VisionSupport) : VisionFeatureClient(su
       }
     } finally {
       source.recycle()
+    }
+  }
+
+  /** Copy a subject's own mask into the full-image [mask], keeping the higher confidence on overlap. */
+  private fun mergeSubject(subject: Subject, mask: FloatArray, maskWidth: Int, maskHeight: Int) {
+    val buffer = subject.confidenceMask ?: return
+    for (y in 0 until subject.height) {
+      val targetY = subject.startY + y
+      if (targetY < 0 || targetY >= maskHeight) continue
+      for (x in 0 until subject.width) {
+        val targetX = subject.startX + x
+        if (targetX < 0 || targetX >= maskWidth) continue
+        val i = targetY * maskWidth + targetX
+        mask[i] = maxOf(mask[i], buffer.get(y * subject.width + x))
+      }
     }
   }
 

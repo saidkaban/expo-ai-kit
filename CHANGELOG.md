@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.19.2
+
+### Fixed
+
+- `removeBackground()` on Android no longer returns noise instead of a cutout. ML Kit's combined
+  foreground mask came back corrupted when requested together with per-subject masks (seen on a
+  Galaxy A16), so the cutout is now built from the per-subject masks.
+
 ## 0.19.1
 
 ### Fixed
